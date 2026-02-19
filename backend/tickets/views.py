@@ -1,4 +1,5 @@
 from rest_framework import viewsets, status
+from rest_framework.decorators import action
 from rest_framework.response import Response
 from django.db.models import Q
 from .models import Ticket
@@ -33,3 +34,37 @@ class TicketViewSet(viewsets.ModelViewSet):
             )
 
         return queryset
+
+    @action(detail=False, methods=['get'])
+    def stats(self, request):
+        from django.db.models import Count, Avg, F
+        from django.db.models.functions import TruncDay
+        
+        total_tickets = Ticket.objects.count()
+        open_tickets = Ticket.objects.filter(status='open').count()
+        
+        # Priority Breakdown
+        priority_breakdown = Ticket.objects.values('priority').annotate(count=Count('id'))
+        
+        # Category Breakdown
+        category_breakdown = Ticket.objects.values('category').annotate(count=Count('id'))
+        
+        # Avg tickets per day
+        # 1. Truncate to day
+        # 2. Group by day and count
+        # 3. Aggregate average of counts
+        daily_counts = Ticket.objects.annotate(
+            date=TruncDay('created_at')
+        ).values('date').annotate(
+            daily_count=Count('id')
+        ).aggregate(
+            avg_per_day=Avg('daily_count')
+        )
+        
+        return Response({
+            'total_tickets': total_tickets,
+            'open_tickets': open_tickets,
+            'avg_tickets_per_day': daily_counts['avg_per_day'] or 0,
+            'priority_breakdown': priority_breakdown,
+            'category_breakdown': category_breakdown,
+        })
