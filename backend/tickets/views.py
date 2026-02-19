@@ -68,3 +68,23 @@ class TicketViewSet(viewsets.ModelViewSet):
             'priority_breakdown': priority_breakdown,
             'category_breakdown': category_breakdown,
         })
+
+    @action(detail=False, methods=['post'])
+    def classify(self, request):
+        description = request.data.get('description')
+        if not description:
+            return Response(
+                {'error': 'Description is required'}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        from .utils import classify_text
+        result = classify_text(description)
+        
+        if result:
+            return Response(result)
+        else:
+            return Response(
+                {'error': 'Classification failed'}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
