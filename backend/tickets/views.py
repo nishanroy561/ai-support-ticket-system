@@ -71,20 +71,62 @@ class TicketViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['post'])
     def classify(self, request):
+        from django.core.cache import cache
+        import time
+
+        # ── Rate limiting ────────────────────────────────────────────────────
+        # 1) Per-IP: max 3 requests per minute
+        ip = request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR', 'unknown'))
+        ip = ip.split(',')[0].strip()
+        ip_key = f'classify_ip_{ip}'
+        ip_calls = cache.get(ip_key, 0)
+        if ip_calls >= 3:
+            return Response(
+                {'error': 'Rate limit exceeded. Please wait a minute before classifying again.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
+
+        # 2) Global: max 50 requests per day (protect the free-tier API quota)
+        today = __import__('datetime').date.today().isoformat()
+        global_key = f'classify_global_{today}'
+        global_calls = cache.get(global_key, 0)
+        if global_calls >= 50:
+            return Response(
+                {'error': 'Daily AI classification limit reached. Please set category manually.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
+        # ────────────────────────────────────────────────────────────────────
+
         description = request.data.get('description')
         if not description:
             return Response(
-                {'error': 'Description is required'}, 
+                {'error': 'Description is required'},
                 status=status.HTTP_400_BAD_REQUEST
             )
-        
+
         from .utils import classify_text
-        result = classify_text(description)
-        
-        if result:
-            return Response(result)
-        else:
-            return Response(
-                {'error': 'Classification failed'}, 
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
+        import logging
+        logger = logging.getLogger(__name__)
+
+        try:
+            result = classify_text(description)
+
+            if result and result.get('suggested_category') and result.get('suggested_priority'):
+                # Increment rate-limit counters only on successful LLM call
+                cache.set(ip_key, ip_calls + 1, timeout=60)
+                cache.set(global_key, global_calls + 1, timeout=86400)
+                return Response(result)
+            else:
+                logger.warning("LLM returned empty/invalid result — sending null fallback")
+                return Response({
+                    'suggested_category': None,
+                    'suggested_priority': None,
+                })
+
+        except Exception as e:
+            logger.error(f"LLM Classification failed: {e}")
+            return Response({
+                'suggested_category': None,
+                'suggested_priority': None,
+            })
+
