@@ -1,4 +1,4 @@
-# AI Support Ticket System
+# SupportIQ
 
 A fully containerized Support Ticket System with AI-powered classification, built with Django REST Framework, React, and PostgreSQL.
 
